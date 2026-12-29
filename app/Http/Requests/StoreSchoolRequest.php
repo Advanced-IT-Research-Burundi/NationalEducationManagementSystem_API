@@ -32,7 +32,6 @@ class StoreSchoolRequest extends FormRequest
             'niveau' => ['required', Rule::in(['FONDAMENTAL', 'POST_FONDAMENTAL', 'SECONDAIRE', 'SUPERIEUR'])],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
-            'geo_image' => ['nullable', 'image', 'mimes:jpeg,png,webp', 'max:5120'],
             'directeur_name' => ['nullable', 'string', 'max:255'],
             'capacite_accueil' => ['nullable', 'integer', 'min:0'],
             'adresse_physique' => ['nullable', 'string', 'max:255'],

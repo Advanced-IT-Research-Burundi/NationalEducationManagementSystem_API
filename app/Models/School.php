@@ -51,7 +51,6 @@ class School extends Model
         'statut',
         'latitude',
         'longitude',
-        'geo_image_path',
         'directeur_name',
         'directeur_id',
         'capacite_accueil',

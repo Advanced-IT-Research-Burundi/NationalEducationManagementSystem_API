@@ -34,7 +34,6 @@ class UpdateSchoolRequest extends FormRequest
             'niveau' => ['sometimes', Rule::in(['FONDAMENTAL', 'POST_FONDAMENTAL', 'SECONDAIRE', 'SUPERIEUR'])],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
-            'geo_image' => ['sometimes', 'nullable', 'image', 'mimes:jpeg,png,webp', 'max:5120'],
             'directeur_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'capacite_accueil' => ['sometimes', 'nullable', 'integer', 'min:0'],
             'adresse_physique' => ['sometimes', 'nullable', 'string', 'max:255'],

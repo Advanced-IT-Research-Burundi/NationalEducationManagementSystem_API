@@ -13,10 +13,7 @@ use App\Models\School;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 class SchoolController extends Controller
 {
@@ -91,12 +88,6 @@ class SchoolController extends Controller
         $data['created_by'] = Auth::id();
         $data['statut'] = School::STATUS_BROUILLON;
 
-        if ($request->hasFile('geo_image')) {
-            $data['geo_image_path'] = $this->storeCompressedGeoImage(
-                $request->file('geo_image'),
-            );
-        }
-
         $school = School::create($data);
 
         if ($request->filled('niveau_scolaire_ids')) {
@@ -138,12 +129,6 @@ class SchoolController extends Controller
             $data['zone_id'] = $colline->zone_id;
             $data['commune_id'] = $colline->zone->commune_id;
             $data['province_id'] = $colline->zone->commune->province_id;
-        }
-
-        if ($request->hasFile('geo_image')) {
-            $data['geo_image_path'] = $this->storeCompressedGeoImage(
-                $request->file('geo_image'),
-            );
         }
 
         $school->update($data);
@@ -351,6 +336,39 @@ class SchoolController extends Controller
     }
 
     /**
+     * Get located schools for the map (lightweight, not paginated, limited to the user's scope).
+     */
+    public function map(): JsonResponse
+    {
+        $this->authorize('viewAny', School::class);
+
+        $schools = School::query()
+            ->whereNotNull('latitude')
+            ->whereNotNull('longitude')
+            ->with(['province:id,name', 'commune:id,name'])
+            ->orderBy('name')
+            ->get(['id', 'name', 'code_ecole', 'type_ecole', 'statut', 'latitude', 'longitude', 'province_id', 'commune_id'])
+            ->map(fn (School $school) => [
+                'id' => $school->id,
+                'name' => $school->name,
+                'code_ecole' => $school->code_ecole,
+                'type_ecole' => $school->type_ecole,
+                'statut' => $school->statut,
+                'statut_label' => $school->statut_label,
+                'latitude' => (float) $school->latitude,
+                'longitude' => (float) $school->longitude,
+                'province_id' => $school->province_id,
+                'province' => $school->province?->name,
+                'commune' => $school->commune?->name,
+            ]);
+
+        return response()->json([
+            'data' => $schools,
+            'total' => School::count(),
+        ]);
+    }
+
+    /**
      * Get dashboard school data for the authenticated teacher.
      */
     public function getTeacherDashboardData(Request $request): JsonResponse
@@ -418,71 +436,5 @@ class SchoolController extends Controller
         }
 
         return response()->json($niveaux);
-    }
-
-    private function storeCompressedGeoImage(UploadedFile $file): string
-    {
-        $disk = Storage::disk('public');
-        $directory = 'schools/geo-images';
-        $baseName = (string) Str::uuid();
-
-        $webpRelativePath = $directory.'/'.$baseName.'.webp';
-        $jpegRelativePath = $directory.'/'.$baseName.'.jpg';
-
-        $disk->makeDirectory($directory);
-
-        $mime = $file->getClientMimeType() ?: $file->getMimeType();
-
-        $image = $this->createImageResource($file, $mime);
-
-        // Always try WEBP first (as requested), then fallback to JPEG.
-        if ($image && function_exists('imagewebp')) {
-            $success = @imagewebp($image, $disk->path($webpRelativePath), 75);
-            imagedestroy($image);
-
-            if ($success) {
-                return $webpRelativePath;
-            }
-        }
-
-        if ($image) {
-            @imagejpeg($image, $disk->path($jpegRelativePath), 80);
-            imagedestroy($image);
-
-            return $jpegRelativePath;
-        }
-
-        // Last resort: store the original bytes (still in the public disk).
-        $originalExtension = strtolower($file->getClientOriginalExtension() ?: 'img');
-        $originalRelativePath = $directory.'/'.$baseName.'.'.$originalExtension;
-        $disk->putFileAs($directory, $file, basename($originalRelativePath));
-
-        return $originalRelativePath;
-    }
-
-    private function createImageResource(UploadedFile $file, ?string $mime): mixed
-    {
-        $realPath = $file->getRealPath();
-        if (! $realPath) {
-            return null;
-        }
-
-        if ($mime === 'image/webp' && function_exists('imagecreatefromwebp')) {
-            return @imagecreatefromwebp($realPath);
-        }
-
-        if ($mime === 'image/png' && function_exists('imagecreatefrompng')) {
-            return @imagecreatefrompng($realPath);
-        }
-
-        if ($mime === 'image/jpeg' && function_exists('imagecreatefromjpeg')) {
-            return @imagecreatefromjpeg($realPath);
-        }
-
-        if (function_exists('imagecreatefromstring')) {
-            return @imagecreatefromstring(file_get_contents($realPath));
-        }
-
-        return null;
     }
 }
