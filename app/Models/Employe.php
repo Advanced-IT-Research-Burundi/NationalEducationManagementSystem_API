@@ -27,6 +27,8 @@ class Employe extends Model
 
     public const STATUT_RETRAITE = 'RETRAITE';
 
+    public const STATUT_DECEDE = 'DECEDE';
+
     protected $fillable = [
         'user_id',
         'departement_id',
