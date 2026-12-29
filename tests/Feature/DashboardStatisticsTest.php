@@ -160,6 +160,122 @@ it('computes evolution effectifs from the inscriptions table', function () {
     expect($anneeEntry['total_eleves'])->toBe(1);
 });
 
+// ─── Breakdown per teaching level ───────────────────────────────────────────
+
+it('counts schools, students and teachers per teaching level', function () {
+    $this->seed(RolesAndPermissionsSeeder::class);
+
+    $geo = createGeoHierarchy();
+    $mixte = createSchool($geo);
+    $autre = createSchool($geo); // aucun niveau configuré : son niveau principal est utilisé
+    $annee = AnneeScolaire::factory()->active()->create();
+    $dates = ['created_at' => now(), 'updated_at' => now()];
+
+    $makeNiveau = function (string $code, string $type, string $cycle) use ($dates) {
+        $typeId = DB::table('types_scolaires')->insertGetId(['nom' => $type] + $dates);
+        $cycleId = DB::table('cycles_scolaires')->insertGetId(['nom' => $cycle, 'type_id' => $typeId] + $dates);
+
+        return DB::table('niveaux_scolaires')->insertGetId([
+            'code' => $code, 'nom' => $code, 'ordre' => 1, 'type_id' => $typeId, 'cycle_id' => $cycleId,
+        ] + $dates);
+    };
+    $fond = $makeNiveau('7FOND', 'Fondamental (1ère à la 9ème)', 'Cycle 4');
+    $post = $makeNiveau('1PF', 'Post_Fondamental GP', 'Cycle 5');
+    $mixte->niveauxScolaires()->attach([$fond, $post]);
+
+    foreach ([[$fond, $mixte], [$fond, $autre], [$post, $mixte]] as $i => [$niveauId, $school]) {
+        $eleve = Eleve::withoutGlobalScopes()->create([
+            'nom' => "E{$i}", 'prenom' => 'Eleve', 'sexe' => 'M', 'date_naissance' => '2012-01-01',
+            'lieu_naissance' => 'Bujumbura', 'school_id' => $school->id,
+        ]);
+        DB::table('inscriptions')->insert([
+            'numero_inscription' => "INSCR{$i}", 'eleve_id' => $eleve->id, 'annee_scolaire_id' => $annee->id,
+            'school_id' => $school->id, 'niveau_demande_id' => $niveauId, 'type_inscription' => 'nouvelle',
+            'statut' => 'valide', 'date_inscription' => now(),
+        ] + $dates);
+    }
+
+    $enseignantId = DB::table('enseignants')->insertGetId([
+        'user_id' => User::factory()->create()->id, 'school_id' => $mixte->id, 'matricule' => 'ENS1', 'statut' => 'ACTIF',
+    ] + $dates);
+    foreach ([$fond, $post] as $niveauId) {
+        $classe = Classe::withoutGlobalScopes()->create([
+            'nom' => "C{$niveauId}", 'code' => "C{$niveauId}", 'niveau_id' => $niveauId, 'school_id' => $mixte->id,
+            'annee_scolaire_id' => $annee->id, 'statut' => 'ACTIVE',
+        ]);
+        DB::table('affectations_enseignants')->insert([
+            'enseignant_id' => $enseignantId, 'classe_id' => $classe->id, 'statut' => 'ACTIVE', 'date_debut' => now(),
+        ] + $dates);
+    }
+
+    $superAdmin = User::query()->where('is_super_admin', true)->firstOrFail();
+    $global = fn (User $user) => $this->actingAs($user, 'sanctum')
+        ->getJson('/api/statistics/dashboard/national?annee_scolaire_id='.$annee->id)
+        ->assertSuccessful()
+        ->json('data.global');
+
+    expect($global($superAdmin))
+        ->schools_par_niveau->toMatchArray(['FONDAMENTAL' => 2, 'POST_FONDAMENTAL' => 1, 'SUPERIEUR' => 0])
+        ->eleves_par_niveau->toMatchArray(['FONDAMENTAL' => 2, 'POST_FONDAMENTAL' => 1])
+        ->enseignants_par_niveau->toMatchArray(['FONDAMENTAL' => 1, 'POST_FONDAMENTAL' => 1, 'SUPERIEUR' => 0]);
+
+    $directeur = User::factory()->create([
+        'statut' => 'actif', 'admin_level' => 'ECOLE', 'admin_entity_id' => $autre->id, 'school_id' => $autre->id,
+    ]);
+    $directeur->assignRole(Role::DIRECTEUR_ECOLE);
+
+    expect($global($directeur))
+        ->eleves_par_niveau->toMatchArray(['FONDAMENTAL' => 1, 'POST_FONDAMENTAL' => 0])
+        ->enseignants_par_niveau->toMatchArray(['FONDAMENTAL' => 0, 'POST_FONDAMENTAL' => 0]);
+});
+
+// ─── Deleted students and cache clearing ────────────────────────────────────
+
+it('ignores deleted students and clears cached figures of the selected year', function () {
+    $this->seed(RolesAndPermissionsSeeder::class);
+
+    $school = createSchool(createGeoHierarchy());
+    $annee = AnneeScolaire::factory()->active()->create();
+    $dates = ['created_at' => now(), 'updated_at' => now()];
+    $niveauId = DB::table('niveaux_scolaires')->insertGetId(['code' => 'N1', 'nom' => 'N1', 'ordre' => 1] + $dates);
+
+    $eleves = collect(['Present', 'Supprime'])->map(function (string $nom, int $i) use ($school, $annee, $niveauId, $dates) {
+        $eleve = Eleve::withoutGlobalScopes()->create([
+            'nom' => $nom, 'prenom' => 'Eleve', 'sexe' => 'F', 'date_naissance' => '2012-01-01',
+            'lieu_naissance' => 'Bujumbura', 'school_id' => $school->id,
+        ]);
+        DB::table('inscriptions')->insert([
+            'numero_inscription' => "INSCR{$i}", 'eleve_id' => $eleve->id, 'annee_scolaire_id' => $annee->id,
+            'school_id' => $school->id, 'niveau_demande_id' => $niveauId, 'type_inscription' => 'nouvelle',
+            'statut' => 'valide', 'date_inscription' => now(),
+        ] + $dates);
+
+        return $eleve;
+    });
+
+    $this->actingAs(User::query()->where('is_super_admin', true)->firstOrFail(), 'sanctum');
+    $figures = function () use ($annee) {
+        $data = $this->getJson('/api/statistics/dashboard/national?annee_scolaire_id='.$annee->id)
+            ->assertSuccessful()
+            ->json('data');
+
+        return [
+            $data['global']['total_eleves'],
+            $data['inscription']['inscriptions_validees'],
+            $data['inscription']['inscriptions_par_type']['nouvelle'],
+            collect($data['evolution_effectifs'])->firstWhere('annee_id', $annee->id)['total_eleves'],
+        ];
+    };
+
+    expect($figures())->toBe([2, 2, 2, 2]);
+
+    DB::table('eleves')->where('id', $eleves[1]->id)->update(['deleted_at' => now()]);
+    expect($figures())->toBe([2, 2, 2, 2]); // encore en cache
+
+    $this->postJson('/api/statistics/dashboard/clear-cache')->assertSuccessful();
+    expect($figures())->toBe([1, 1, 1, 1]);
+});
+
 // ─── Performance computed from class evaluation notes ───────────────────────
 
 it('computes success rates per niveau and averages per matiere from class notes', function () {

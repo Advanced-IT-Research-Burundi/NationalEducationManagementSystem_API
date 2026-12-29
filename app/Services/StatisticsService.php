@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AffectationEnseignant;
 use App\Models\AnneeScolaire;
 use App\Models\Batiment;
 use App\Models\Classe;
@@ -12,10 +13,12 @@ use App\Models\InscriptionEleve;
 use App\Models\Province;
 use App\Models\Salle;
 use App\Models\School;
+use App\Support\AcademicCycleHelper;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class StatisticsService
 {
@@ -23,6 +26,12 @@ class StatisticsService
      * Cache TTL in seconds (1 minute)
      */
     const CACHE_TTL = 60;
+
+    /**
+     * Version included in every cache key: changing it invalidates all cached statistics,
+     * whatever the filters (school year, province, school...).
+     */
+    const CACHE_VERSION_KEY = 'stats:version';
 
     /**
      * Check if the filters array contains any geographic constraint.
@@ -44,7 +53,9 @@ class StatisticsService
     {
         $filterHash = md5(json_encode($filters));
 
-        return "stats:{$method}:{$filterHash}";
+        $version = Cache::get(self::CACHE_VERSION_KEY, '0');
+
+        return "stats:{$version}:{$method}:{$filterHash}";
     }
 
     /**
@@ -106,6 +117,120 @@ class StatisticsService
     }
 
     /**
+     * Map each niveau scolaire id to its teaching level (PRESCOLAIRE, FONDAMENTAL, ...).
+     *
+     * @return array<int, string|null>
+     */
+    protected function niveauCategories(): array
+    {
+        return DB::table('niveaux_scolaires')
+            ->leftJoin('cycles_scolaires', 'niveaux_scolaires.cycle_id', '=', 'cycles_scolaires.id')
+            ->leftJoin('types_scolaires', 'niveaux_scolaires.type_id', '=', 'types_scolaires.id')
+            ->select('niveaux_scolaires.id', 'cycles_scolaires.nom as cycle', 'types_scolaires.nom as type')
+            ->get()
+            ->mapWithKeys(fn ($niveau) => [
+                (int) $niveau->id => AcademicCycleHelper::categorie($niveau->cycle, $niveau->type),
+            ])
+            ->all();
+    }
+
+    /**
+     * Count distinct entities per teaching level. An entity present in several levels
+     * (e.g. a school offering both) is counted once in each of them.
+     *
+     * @param  iterable<object{entity_id: int, niveau_id: int}>  $rows
+     * @return array<string, int>
+     */
+    protected function countParCategorie(iterable $rows): array
+    {
+        $categories = $this->niveauCategories();
+        $entities = array_fill_keys(AcademicCycleHelper::CATEGORIES, []);
+
+        foreach ($rows as $row) {
+            $categorie = $categories[(int) $row->niveau_id] ?? null;
+            if ($categorie !== null) {
+                $entities[$categorie][$row->entity_id] = true;
+            }
+        }
+
+        return array_map('count', $entities);
+    }
+
+    /**
+     * Schools per level taught (niveau_school), or their main niveau when none is configured.
+     *
+     * @return array<string, int>
+     */
+    protected function countSchoolsParNiveau($schoolsQuery): array
+    {
+        $counts = $this->countParCategorie(
+            DB::table('niveau_school')
+                ->whereIn('school_id', (clone $schoolsQuery)->select('schools.id'))
+                ->select('school_id as entity_id', 'niveau_scolaire_id as niveau_id')
+                ->distinct()
+                ->get()
+        );
+
+        $sansNiveaux = (clone $schoolsQuery)
+            ->whereNotIn('schools.id', DB::table('niveau_school')->select('school_id'))
+            ->whereNotNull('niveau')
+            ->select('niveau', DB::raw('COUNT(*) as total'))
+            ->groupBy('niveau')
+            ->pluck('total', 'niveau');
+
+        foreach ($sansNiveaux as $niveau => $total) {
+            $counts[$niveau] = ($counts[$niveau] ?? 0) + $total;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Students per level, based on the niveau of their inscription.
+     *
+     * @return array<string, int>
+     */
+    protected function countElevesParNiveau($elevesQuery, ?int $anneeId, array $filters): array
+    {
+        $query = DB::table('inscriptions')
+            ->join('schools', 'inscriptions.school_id', '=', 'schools.id')
+            ->whereIn('inscriptions.eleve_id', (clone $elevesQuery)->select('eleves.id'))
+            ->where('inscriptions.statut_academique', '!=', 'transfere')
+            ->when($anneeId, fn ($q) => $q->where('inscriptions.annee_scolaire_id', $anneeId));
+        $this->applyGeoFilters($query, $filters, 'schools');
+
+        return $this->countParCategorie(
+            $query->select('inscriptions.eleve_id as entity_id', 'inscriptions.niveau_demande_id as niveau_id')
+                ->distinct()
+                ->get()
+        );
+    }
+
+    /**
+     * Teachers per level, based on the classes they are actively assigned to.
+     *
+     * @return array<string, int>
+     */
+    protected function countEnseignantsParNiveau($enseignantsQuery, ?int $anneeId, array $filters): array
+    {
+        $query = DB::table('affectations_enseignants')
+            ->join('classes', 'affectations_enseignants.classe_id', '=', 'classes.id')
+            ->join('schools', 'classes.school_id', '=', 'schools.id')
+            ->whereIn('affectations_enseignants.enseignant_id', (clone $enseignantsQuery)->select('enseignants.id'))
+            ->where('affectations_enseignants.statut', AffectationEnseignant::STATUS_ACTIVE)
+            ->whereNull('affectations_enseignants.deleted_at')
+            ->whereNull('classes.deleted_at')
+            ->when($anneeId, fn ($q) => $q->where('classes.annee_scolaire_id', $anneeId));
+        $this->applyGeoFilters($query, $filters, 'schools');
+
+        return $this->countParCategorie(
+            $query->select('affectations_enseignants.enseignant_id as entity_id', 'classes.niveau_id')
+                ->distinct()
+                ->get()
+        );
+    }
+
+    /**
      * Global statistics: total schools, students, teachers
      */
     public function getGlobalStats(array $filters = []): array
@@ -131,11 +256,7 @@ class StatisticsService
             // Schools by niveau
             $schoolsParNiveauQuery = School::query()->where('statut', 'ACTIVE');
             $this->applyGeoFilters($schoolsParNiveauQuery, $filters);
-            $schoolsParNiveau = $schoolsParNiveauQuery
-                ->select('niveau', DB::raw('COUNT(*) as total'))
-                ->groupBy('niveau')
-                ->pluck('total', 'niveau')
-                ->toArray();
+            $schoolsParNiveau = $this->countSchoolsParNiveau($schoolsParNiveauQuery);
 
             // Total students: count via inscriptions for the active school year
             $elevesQuery = Eleve::query();
@@ -162,6 +283,7 @@ class StatisticsService
                 }
             }
             $totalEleves = $elevesQuery->count();
+            $elevesParNiveau = $this->countElevesParNiveau($elevesQuery, $anneeId, $filters);
 
             // Total teachers (active) — includes teachers assigned via pivot
             $enseignantsQuery = Enseignant::query()->where('statut', 'ACTIF');
@@ -169,6 +291,7 @@ class StatisticsService
                 $this->applyEnseignantGeoFilters($enseignantsQuery, $filters);
             }
             $totalEnseignants = $enseignantsQuery->count();
+            $enseignantsParNiveau = $this->countEnseignantsParNiveau($enseignantsQuery, $anneeId, $filters);
 
             // Total classes (active)
             $classesQuery = Classe::query()->where('classes.statut', 'ACTIVE');
@@ -188,6 +311,7 @@ class StatisticsService
             ];
 
             $niveauLabels = [
+                'PRESCOLAIRE' => 'Préscolaire',
                 'FONDAMENTAL' => 'Fondamental',
                 'POST_FONDAMENTAL' => 'Post-fondamental',
                 'SECONDAIRE' => 'Secondaire',
@@ -203,6 +327,7 @@ class StatisticsService
                 ->toArray();
 
             $repartitionParNiveau = collect($schoolsParNiveau)
+                ->filter()
                 ->map(fn (int $total, string $niveau) => [
                     'label' => $niveauLabels[$niveau] ?? $niveau,
                     'value' => $total,
@@ -217,6 +342,8 @@ class StatisticsService
                 'total_classes' => $totalClasses,
                 'schools_par_type' => $schoolsParType,
                 'schools_par_niveau' => $schoolsParNiveau,
+                'eleves_par_niveau' => $elevesParNiveau,
+                'enseignants_par_niveau' => $enseignantsParNiveau,
                 'repartition_etablissements' => $repartitionEtablissements,
                 'repartition_par_niveau' => $repartitionParNiveau,
             ];
@@ -272,7 +399,7 @@ class StatisticsService
             $inscriptionsCount = 0;
             $inscriptionsByType = [];
             if ($anneeId) {
-                $inscQuery = InscriptionEleve::query()->where('annee_scolaire_id', $anneeId);
+                $inscQuery = InscriptionEleve::query()->whereHas('eleve')->where('annee_scolaire_id', $anneeId);
                 if ($this->hasGeoFilters($filters)) {
                     $inscQuery->whereHas('ecole', function ($q) use ($filters) {
                         $this->applyGeoFilters($q, $filters, 'schools');
@@ -281,6 +408,7 @@ class StatisticsService
                 $inscriptionsCount = $inscQuery->where('statut', 'valide')->count();
 
                 $inscByTypeQuery = InscriptionEleve::query()
+                    ->whereHas('eleve')
                     ->where('annee_scolaire_id', $anneeId)
                     ->where('statut', 'valide');
                 if ($this->hasGeoFilters($filters)) {
@@ -633,8 +761,11 @@ class StatisticsService
             $annees = AnneeScolaire::orderBy('date_debut', 'asc')->get();
 
             $inscQuery = DB::table('inscriptions')
+                ->join('eleves', 'inscriptions.eleve_id', '=', 'eleves.id')
+                ->whereNull('eleves.deleted_at')
                 ->where('inscriptions.statut', 'valide')
-                ->select('annee_scolaire_id', DB::raw('COUNT(*) as total'))
+                ->where('inscriptions.statut_academique', '!=', 'transfere')
+                ->select('annee_scolaire_id', DB::raw('COUNT(DISTINCT inscriptions.eleve_id) as total'))
                 ->groupBy('annee_scolaire_id');
 
             if ($this->hasGeoFilters($filters)) {
@@ -836,7 +967,7 @@ class StatisticsService
     }
 
     /**
-     * Clear all statistics cache using targeted key deletion instead of flush.
+     * Clear the statistics cache: only the given filters, or everything when none are given.
      */
     public function clearCache(array $filters = []): void
     {
@@ -850,8 +981,6 @@ class StatisticsService
             return;
         }
 
-        foreach ($methods as $method) {
-            Cache::forget($this->cacheKey($method, []));
-        }
+        Cache::forever(self::CACHE_VERSION_KEY, (string) Str::uuid());
     }
 }
