@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Scopes\AdminScope;
+use App\Traits\HasDataScope;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -13,7 +15,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 class Employe extends Model
 {
-    use HasFactory, LogsActivity, SoftDeletes;
+    use HasDataScope, HasFactory, LogsActivity, SoftDeletes;
 
     public const STATUT_ACTIF = 'ACTIF';
 
@@ -47,10 +49,12 @@ class Employe extends Model
         'province',
         'pays',
         'pays_id',
+        'ministere_id',
         'province_id',
         'commune_id',
         'zone_id',
         'colline_id',
+        'school_id',
         'date_embauche',
         'type_contrat',
         'date_debut_contrat',
@@ -156,9 +160,22 @@ class Employe extends Model
         return $this->belongsTo(Colline::class);
     }
 
+    public function ministere(): BelongsTo
+    {
+        return $this->belongsTo(Ministere::class);
+    }
+
+    public function school(): BelongsTo
+    {
+        return $this->belongsTo(School::class)->withoutGlobalScope(AdminScope::class);
+    }
+
+    /**
+     * Le supérieur peut relever d'un niveau que le compte connecté ne voit pas.
+     */
     public function superieur(): BelongsTo
     {
-        return $this->belongsTo(self::class, 'superieur_id');
+        return $this->belongsTo(self::class, 'superieur_id')->withoutGlobalScope(AdminScope::class);
     }
 
     public function createur(): BelongsTo

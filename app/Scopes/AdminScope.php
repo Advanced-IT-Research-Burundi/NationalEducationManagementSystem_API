@@ -3,6 +3,7 @@
 namespace App\Scopes;
 
 use App\Models\Eleve;
+use App\Models\Employe;
 use App\Models\Enseignant;
 use App\Models\Role;
 use App\Models\School;
@@ -108,6 +109,10 @@ class AdminScope implements Scope
                 $this->applyHierarchyFilter($builder, $model, $qualify, 'zone_id', $entityId);
                 break;
 
+            case 'COLLINE':
+                $this->applyHierarchyFilter($builder, $model, $qualify, 'colline_id', $entityId);
+                break;
+
             case 'ECOLE':
                 if ($model instanceof School) {
                     $builder->where($qualify('id'), $entityId);
@@ -186,6 +191,19 @@ class AdminScope implements Scope
                         $sub->select('enseignant_id')
                             ->from('enseignant_school')
                             ->whereIn('school_id', $schoolConstraint);
+                    });
+            });
+        } elseif ($model instanceof Employe) {
+            // Un enseignant multi-école est aussi un employé de ses écoles secondaires.
+            $builder->where(function ($q) use ($qualify, $schoolConstraint) {
+                $q->whereIn($qualify('school_id'), $schoolConstraint)
+                    ->orWhereIn($qualify('user_id'), function ($sub) use ($schoolConstraint) {
+                        $sub->select('enseignants.user_id')
+                            ->from('enseignants')
+                            ->join('enseignant_school', 'enseignant_school.enseignant_id', '=', 'enseignants.id')
+                            ->whereNull('enseignants.deleted_at')
+                            ->whereNotNull('enseignants.user_id')
+                            ->whereIn('enseignant_school.school_id', $schoolConstraint);
                     });
             });
         } else {

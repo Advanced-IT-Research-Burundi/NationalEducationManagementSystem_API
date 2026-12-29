@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api\HR;
 use App\Exports\RH\FormationsExport;
 use App\Http\Controllers\Controller;
 use App\Imports\RH\FormationsImport;
+use App\Models\Employe;
 use App\Models\Formation;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
@@ -44,7 +46,7 @@ class FormationController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'employe_id' => ['required', 'exists:employes,id'],
+            'employe_id' => ['required', $this->employeVisible()],
             'intitule' => ['required', 'string', 'max:255'],
             'organisme' => ['nullable', 'string', 'max:255'],
             'type' => ['required', 'string', 'max:50'],
@@ -79,7 +81,7 @@ class FormationController extends Controller
     public function update(Request $request, Formation $formation): JsonResponse
     {
         $data = $request->validate([
-            'employe_id' => ['sometimes', 'required', 'exists:employes,id'],
+            'employe_id' => ['sometimes', 'required', $this->employeVisible()],
             'intitule' => ['sometimes', 'required', 'string', 'max:255'],
             'organisme' => ['nullable', 'string', 'max:255'],
             'type' => ['sometimes', 'required', 'string', 'max:50'],
@@ -158,5 +160,17 @@ class FormationController extends Controller
                 'errors' => $import->getErrors(),
             ],
         ]);
+    }
+
+    /**
+     * L'employé doit exister dans le périmètre administratif du compte connecté.
+     */
+    protected function employeVisible(): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail): void {
+            if (! Employe::query()->whereKey($value)->exists()) {
+                $fail('Cet employé est introuvable dans votre niveau administratif.');
+            }
+        };
     }
 }

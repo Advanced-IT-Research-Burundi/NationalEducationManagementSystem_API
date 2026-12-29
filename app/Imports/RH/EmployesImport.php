@@ -9,8 +9,10 @@ use App\Models\Employe;
 use App\Models\Pays;
 use App\Models\Poste;
 use App\Models\Province;
+use App\Models\School;
 use App\Models\Service;
 use App\Models\Zone;
+use App\Services\HR\EmployeAffectationService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Maatwebsite\Excel\Concerns\SkipsEmptyRows;
@@ -228,6 +230,28 @@ class EmployesImport implements ToCollection, WithHeadingRow, SkipsEmptyRows
         return $this->zoneCache[$key] ? (int) $this->zoneCache[$key] : null;
     }
 
+    private function resolveSchoolId(mixed $value): ?int
+    {
+        $value = $this->normalizeText($value);
+
+        if ($value === null) {
+            return null;
+        }
+
+        $id = School::query()
+            ->where(fn ($query) => $query
+                ->where('code_ecole', $value)
+                ->orWhere('name', $value)
+                ->when(ctype_digit($value), fn ($q) => $q->orWhere('id', (int) $value)))
+            ->value('id');
+
+        if (! $id) {
+            throw new \RuntimeException("École introuvable dans votre niveau administratif : {$value}");
+        }
+
+        return (int) $id;
+    }
+
     private function resolveCollineId(mixed $value, ?int $zoneId = null, ?int $communeId = null, ?int $provinceId = null, ?int $paysId = null): ?int
     {
         if ($value === null || $value === '') {
@@ -261,6 +285,8 @@ class EmployesImport implements ToCollection, WithHeadingRow, SkipsEmptyRows
 
     public function collection(Collection $rows): void
     {
+        $affectation = app(EmployeAffectationService::class);
+
         foreach ($rows as $index => $row) {
             try {
                 $data = $this->normalizeRow($row->toArray());
@@ -297,6 +323,7 @@ class EmployesImport implements ToCollection, WithHeadingRow, SkipsEmptyRows
                     'commune_id' => $communeId,
                     'zone_id' => $zoneId,
                     'colline_id' => $collineId,
+                    'school_id' => $this->resolveSchoolId($this->get($data, 'school_id') ?? $this->get($data, 'ecole')),
                     'salaire_base' => $this->get($data, 'salaire_base'),
                     'date_embauche' => $this->normalizeDate($this->get($data, 'date_embauche')),
                     'temps_travail' => $this->normalizeText($this->get($data, 'temps_travail')),
@@ -318,14 +345,21 @@ class EmployesImport implements ToCollection, WithHeadingRow, SkipsEmptyRows
                     $employe = Employe::query()->where('email', $payload['email'])->first();
                 }
 
+                // Une colonne absente du fichier ne doit pas effacer l'affectation ni le temps de travail (NOT NULL).
+                foreach ([...EmployeAffectationService::COLUMNS, 'temps_travail'] as $column) {
+                    if (array_key_exists($column, $payload) && $payload[$column] === null) {
+                        unset($payload[$column]);
+                    }
+                }
+
                 if ($employe) {
-                    $employe->update($payload);
+                    $affectation->save($employe, $payload, Auth::user());
                     $this->updated++;
                 } else {
                     if (empty($payload['matricule'])) {
                         $payload['matricule'] = 'EMP-' . str_pad((string) ($index + 1), 5, '0', STR_PAD_LEFT);
                     }
-                    Employe::create($payload);
+                    $affectation->save(new Employe, $payload, Auth::user());
                     $this->created++;
                 }
             } catch (\Throwable $e) {

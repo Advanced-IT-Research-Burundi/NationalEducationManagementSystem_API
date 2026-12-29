@@ -4,7 +4,9 @@ namespace Database\Seeders;
 
 use App\Models\Colline;
 use App\Models\Commune;
+use App\Models\Ministere;
 use App\Models\Pays;
+use App\Models\School;
 use App\Models\User;
 use App\Models\Zone;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
@@ -39,6 +41,10 @@ class UserSeeder extends Seeder
             $zone = $zone ?? Zone::first();
             $colline = $colline ?? Colline::first();
         }
+
+        // Entités de rattachement : sans elles, un compte ne voit aucune donnée de son niveau
+        $ministere = Ministere::where('pays_id', $burundi->id)->first();
+        $school = School::where('commune_id', $commune?->id)->first() ?? School::first();
 
         // User definitions with roles
         $users = [
@@ -121,7 +127,17 @@ class UserSeeder extends Seeder
                     'email_verified_at' => now(),
                     'statut' => 'actif',
                     'admin_level' => $userData['admin_level'],
+                    'admin_entity_id' => match ($userData['admin_level']) {
+                        'PAYS' => $burundi->id,
+                        'MINISTERE' => $ministere?->id,
+                        'PROVINCE' => $commune?->province_id,
+                        'COMMUNE' => $commune?->id,
+                        'ZONE' => $zone?->id,
+                        'ECOLE' => $school?->id,
+                    },
+                    'school_id' => $userData['admin_level'] === 'ECOLE' ? $school?->id : null,
                     'pays_id' => $burundi->id,
+                    'province_id' => $commune?->province_id,
                     'commune_id' => $commune?->id,
                     'zone_id' => $zone?->id,
                     'colline_id' => $colline?->id,

@@ -6,6 +6,7 @@ use App\Exports\RH\PostesExport;
 use App\Http\Controllers\Controller;
 use App\Imports\RH\PostesImport;
 use App\Models\Poste;
+use App\Scopes\AdminScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
@@ -83,7 +84,7 @@ class PosteController extends Controller
 
     public function destroy(Poste $poste): JsonResponse
     {
-        if ($poste->employes()->exists()) {
+        if ($poste->employes()->withoutGlobalScope(AdminScope::class)->exists()) {
             return response()->json(['message' => 'Impossible de supprimer ce poste car il est encore utilisé.'], 422);
         }
 

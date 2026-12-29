@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -46,6 +47,16 @@ class Formation extends Model
         'cout' => 'decimal:2',
         'taux_presence' => 'decimal:2',
     ];
+
+    /**
+     * Une formation n'est visible que si son employé l'est (voir AdminScope).
+     */
+    protected static function booted(): void
+    {
+        static::addGlobalScope('employe_visible', function (Builder $builder): void {
+            $builder->whereHas('employe', fn (Builder $query) => $query->withTrashed());
+        });
+    }
 
     public function getActivitylogOptions(): LogOptions
     {

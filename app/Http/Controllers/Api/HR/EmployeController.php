@@ -6,6 +6,7 @@ use App\Exports\RH\EmployesExport;
 use App\Http\Controllers\Controller;
 use App\Imports\RH\EmployesImport;
 use App\Models\Employe;
+use App\Services\HR\EmployeAffectationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -18,6 +19,8 @@ use Spatie\Activitylog\Models\Activity;
 
 class EmployeController extends Controller
 {
+    public function __construct(private EmployeAffectationService $affectation) {}
+
     /**
      * Colonnes NOT NULL : une valeur null envoyée est ignorée au lieu d'écraser la donnée.
      *
@@ -38,6 +41,7 @@ class EmployeController extends Controller
             'commune:id,name',
             'zone:id,name',
             'colline:id,name',
+            'school:id,name',
         ]);
 
         if ($request->route('service')) {
@@ -60,7 +64,7 @@ class EmployeController extends Controller
             });
         }
 
-        foreach (['departement_id', 'poste_id', 'service_id', 'statut', 'temps_travail', 'type_contrat', 'is_archived'] as $field) {
+        foreach (['departement_id', 'poste_id', 'service_id', 'statut', 'temps_travail', 'type_contrat', 'is_archived', 'province_id', 'commune_id', 'zone_id', 'school_id'] as $field) {
             if ($request->filled($field)) {
                 $query->where($field, $request->input($field));
             }
@@ -82,9 +86,9 @@ class EmployeController extends Controller
         $data['updated_by'] = Auth::id();
         $data['matricule'] = $data['matricule'] ?? $this->generateMatricule($data['nom'], $data['prenom']);
 
-        $employe = Employe::create($data);
+        $employe = $this->affectation->save(new Employe, $data, $request->user());
 
-        return response()->json(['message' => 'Employé créé avec succès', 'data' => $employe->load(['departement', 'poste', 'service', 'user', 'superieur'])], 201);
+        return response()->json(['message' => 'Employé créé avec succès', 'data' => $employe->load(['departement', 'poste', 'service', 'user', 'superieur:id,nom,prenom', 'school:id,name'])], 201);
     }
 
     public function show(Employe $employe): JsonResponse
@@ -95,7 +99,9 @@ class EmployeController extends Controller
                 'poste',
                 'service',
                 'user',
-                'superieur',
+                'superieur:id,nom,prenom',
+                'school:id,name',
+                'ministere:id,name',
                 'createur',
                 'modificateur',
                 'documents',
@@ -114,9 +120,9 @@ class EmployeController extends Controller
         $data = $this->validatePayload($request, $employe);
         $data['updated_by'] = Auth::id();
 
-        $employe->update($data);
+        $this->affectation->save($employe, $data, $request->user());
 
-        return response()->json(['message' => 'Employé mis à jour avec succès', 'data' => $employe->load(['departement', 'poste', 'service', 'user', 'superieur'])]);
+        return response()->json(['message' => 'Employé mis à jour avec succès', 'data' => $employe->load(['departement', 'poste', 'service', 'user', 'superieur:id,nom,prenom', 'school:id,name'])]);
     }
 
     public function destroy(Employe $employe): JsonResponse
@@ -208,6 +214,7 @@ class EmployeController extends Controller
         $query = Activity::query()
             ->with(['causer:id,name,email'])
             ->where('subject_type', Employe::class)
+            ->whereIn('subject_id', Employe::withTrashed()->select('id'))
             ->orderByDesc('created_at');
 
         if ($request->filled('event')) {
@@ -231,6 +238,7 @@ class EmployeController extends Controller
             'commune:id,name',
             'zone:id,name',
             'colline:id,name',
+            'school:id,name',
         ]);
 
         if ($request->filled('search')) {
@@ -243,7 +251,7 @@ class EmployeController extends Controller
             });
         }
 
-        foreach (['departement_id', 'poste_id', 'service_id', 'statut', 'temps_travail', 'type_contrat'] as $field) {
+        foreach (['departement_id', 'poste_id', 'service_id', 'statut', 'temps_travail', 'type_contrat', 'province_id', 'commune_id', 'zone_id', 'school_id'] as $field) {
             if ($request->filled($field)) {
                 $query->where($field, $request->input($field));
             }
@@ -269,6 +277,7 @@ class EmployeController extends Controller
             'commune_id' => ['nullable', 'exists:communes,id'],
             'zone_id' => ['nullable', 'exists:zones,id'],
             'colline_id' => ['nullable', 'exists:collines,id'],
+            'school_id' => ['nullable', 'exists:schools,id'],
             'matricule' => [
                 'nullable',
                 'string',

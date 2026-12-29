@@ -396,6 +396,8 @@ class RolesAndPermissionsSeeder extends Seeder
                 'description' => 'Supervision de proximité des écoles de la zone.',
                 'sort_order' => 500,
                 'permissions' => [
+                    'view_hr_dashboard',
+                    'view_hr_employees',
                     'view_data',
                     'create_data',
                     'update_data',
@@ -426,6 +428,8 @@ class RolesAndPermissionsSeeder extends Seeder
                 'description' => 'Gestion complète d’un établissement scolaire.',
                 'sort_order' => 400,
                 'permissions' => [
+                    'view_hr_dashboard',
+                    'view_hr_employees',
                     'view_data',
                     'access_dashboard',
                     'manage_users',

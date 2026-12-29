@@ -6,6 +6,7 @@ use App\Exports\RH\DepartementsExport;
 use App\Http\Controllers\Controller;
 use App\Imports\RH\DepartementsImport;
 use App\Models\Departement;
+use App\Scopes\AdminScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
@@ -81,7 +82,7 @@ class DepartementController extends Controller
 
     public function destroy(Departement $departement): JsonResponse
     {
-        if ($departement->postes()->exists() || $departement->services()->exists() || $departement->employes()->exists() || $departement->enfants()->exists()) {
+        if ($departement->postes()->exists() || $departement->services()->exists() || $departement->employes()->withoutGlobalScope(AdminScope::class)->exists() || $departement->enfants()->exists()) {
             return response()->json(['message' => 'Impossible de supprimer ce département car il est encore utilisé.'], 422);
         }
 

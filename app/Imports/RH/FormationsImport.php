@@ -82,7 +82,7 @@ class FormationsImport implements ToCollection, WithHeadingRow, SkipsEmptyRows
         }
 
         if (is_numeric($value)) {
-            return (int) $value;
+            return Employe::query()->whereKey((int) $value)->value('id');
         }
 
         $key = mb_strtolower(trim((string) $value));

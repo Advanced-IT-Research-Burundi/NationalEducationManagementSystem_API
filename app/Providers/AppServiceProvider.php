@@ -6,6 +6,7 @@ use App\Models\AnneeScolaire;
 use App\Models\Enseignant;
 use App\Models\Note;
 use App\Models\NoteConduite;
+use App\Models\School;
 use App\Models\User;
 use App\Observers\AnneeScolaireObserver;
 use App\Observers\BulletinCacheObserver;
@@ -40,6 +41,7 @@ class AppServiceProvider extends ServiceProvider
         Note::observe(NoteCacheObserver::class);
         User::observe(EmployeSyncObserver::class);
         Enseignant::observe(EmployeSyncObserver::class);
+        School::observe(EmployeSyncObserver::class);
 
         Gate::before(function (User $user) {
             if ($user->isSuperAdmin()) {

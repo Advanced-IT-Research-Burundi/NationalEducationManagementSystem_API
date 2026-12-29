@@ -6,6 +6,7 @@ use App\Exports\RH\ServicesExport;
 use App\Http\Controllers\Controller;
 use App\Imports\RH\ServicesImport;
 use App\Models\Service;
+use App\Scopes\AdminScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
@@ -88,7 +89,7 @@ class ServiceController extends Controller
 
     public function destroy(Service $service): JsonResponse
     {
-        if ($service->employes()->exists()) {
+        if ($service->employes()->withoutGlobalScope(AdminScope::class)->exists()) {
             return response()->json([
                 'message' => 'Impossible de supprimer ce service car il est encore utilisé.',
             ], 422);

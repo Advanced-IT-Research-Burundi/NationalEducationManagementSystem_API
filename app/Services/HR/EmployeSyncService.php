@@ -10,6 +10,8 @@ use App\Models\Poste;
 use App\Models\Role;
 use App\Models\Service;
 use App\Models\User;
+use App\Scopes\AdminScope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -47,6 +49,8 @@ class EmployeSyncService
         'ECOLE' => ['code' => 'DEP-ETABLISSEMENTS', 'nom' => 'Établissements', 'service_code' => 'SRV-ETABLISSEMENTS', 'service_nom' => 'Personnel des établissements'],
     ];
 
+    public function __construct(private EmployeAffectationService $affectation) {}
+
     /**
      * Synchronise la fiche Employé de l'utilisateur. Retourne null si aucun rôle n'est concerné.
      */
@@ -63,7 +67,7 @@ class EmployeSyncService
             $employe = $this->findEmploye($user) ?? new Employe;
 
             [$nom, $prenom] = $this->splitName($user);
-            $enseignant = Enseignant::query()->where('user_id', $user->id)->first();
+            $enseignant = Enseignant::withoutGlobalScope(AdminScope::class)->where('user_id', $user->id)->first();
 
             $employe->fill(array_filter([
                 'user_id' => $user->id,
@@ -77,6 +81,7 @@ class EmployeSyncService
                 'service_id' => $poste->service_id,
                 'departement_id' => $poste->service->departement_id,
             ], fn ($value) => ! is_null($value)));
+            $employe->fill($this->affectation->forUser($user) ?? []);
 
             $sourceMatricule = $this->sourceMatricule($user, $enseignant, $employe);
             if ($sourceMatricule) {
@@ -144,12 +149,23 @@ class EmployeSyncService
         return $poste->load('service');
     }
 
+    /**
+     * La synchronisation cherche parmi toutes les fiches, pas seulement celles visibles par le compte
+     * connecté : sinon elle créerait des doublons.
+     *
+     * @return Builder<Employe>
+     */
+    protected function employes(): Builder
+    {
+        return Employe::withTrashed()->withoutGlobalScope(AdminScope::class);
+    }
+
     protected function findEmploye(User $user): ?Employe
     {
-        $employe = Employe::withTrashed()->where('user_id', $user->id)->first();
+        $employe = $this->employes()->where('user_id', $user->id)->first();
 
         if (! $employe && $user->email) {
-            $employe = Employe::withTrashed()
+            $employe = $this->employes()
                 ->whereNull('user_id')
                 ->where('email', $user->email)
                 ->first();
@@ -188,7 +204,7 @@ class EmployeSyncService
             return null;
         }
 
-        $taken = Employe::withTrashed()
+        $taken = $this->employes()
             ->where('matricule', $matricule)
             ->when($employe->exists, fn ($q) => $q->whereKeyNot($employe->id))
             ->exists();
@@ -202,7 +218,7 @@ class EmployeSyncService
             return null;
         }
 
-        $taken = Employe::withTrashed()
+        $taken = $this->employes()
             ->where('email', $email)
             ->when($employe->exists, fn ($q) => $q->whereKeyNot($employe->id))
             ->exists();
@@ -216,7 +232,7 @@ class EmployeSyncService
 
         do {
             $matricule = 'EMP-'.$base.'-'.str_pad((string) random_int(1, 9999), 4, '0', STR_PAD_LEFT);
-        } while (Employe::withTrashed()->where('matricule', $matricule)->exists());
+        } while ($this->employes()->where('matricule', $matricule)->exists());
 
         return $matricule;
     }

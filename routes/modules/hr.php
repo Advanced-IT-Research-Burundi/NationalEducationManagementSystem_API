@@ -46,7 +46,11 @@ Route::middleware(['auth:sanctum'])->prefix('hr')->name('hr.')->group(function (
         ->middleware('permission:manage_hr_departments|manage_hr')
         ->name('departements.import');
     Route::apiResource('departements', DepartementController::class)
+        ->only(['index', 'show'])
         ->middleware('permission:view_hr_dashboard|manage_hr_departments|manage_hr');
+    Route::apiResource('departements', DepartementController::class)
+        ->except(['index', 'show'])
+        ->middleware('permission:manage_hr_departments|manage_hr');
 
     Route::get('postes/export', [PosteController::class, 'export'])
         ->middleware('permission:view_hr_dashboard|manage_hr_positions|manage_hr')
@@ -55,7 +59,11 @@ Route::middleware(['auth:sanctum'])->prefix('hr')->name('hr.')->group(function (
         ->middleware('permission:manage_hr_positions|manage_hr')
         ->name('postes.import');
     Route::apiResource('postes', PosteController::class)
+        ->only(['index', 'show'])
         ->middleware('permission:view_hr_dashboard|manage_hr_positions|manage_hr');
+    Route::apiResource('postes', PosteController::class)
+        ->except(['index', 'show'])
+        ->middleware('permission:manage_hr_positions|manage_hr');
 
     Route::get('services/export', [ServiceController::class, 'export'])
         ->middleware('permission:view_hr_dashboard|manage_hr_services|manage_hr')
@@ -64,7 +72,11 @@ Route::middleware(['auth:sanctum'])->prefix('hr')->name('hr.')->group(function (
         ->middleware('permission:manage_hr_services|manage_hr')
         ->name('services.import');
     Route::apiResource('services', ServiceController::class)
+        ->only(['index', 'show'])
         ->middleware('permission:view_hr_dashboard|manage_hr_services|manage_hr');
+    Route::apiResource('services', ServiceController::class)
+        ->except(['index', 'show'])
+        ->middleware('permission:manage_hr_services|manage_hr');
     Route::get('services/{service}/employes', [EmployeController::class, 'byService'])
         ->middleware('permission:view_hr_dashboard|manage_hr_services|manage_hr_employees|manage_hr')
         ->name('services.employes');
@@ -93,13 +105,22 @@ Route::middleware(['auth:sanctum'])->prefix('hr')->name('hr.')->group(function (
         ->name('employes.history-item');
     Route::apiResource('employes', EmployeController::class)
         ->parameters(['employes' => 'employe'])
+        ->only(['index', 'show'])
         ->middleware('permission:view_hr_dashboard|manage_hr_employees|manage_hr');
+    Route::apiResource('employes', EmployeController::class)
+        ->parameters(['employes' => 'employe'])
+        ->except(['index', 'show'])
+        ->middleware('permission:manage_hr_employees|manage_hr');
 
-    Route::apiResource('formations', FormationController::class)
-        ->middleware('permission:view_hr_dashboard|manage_hr_learning|manage_hr');
     Route::get('formations/export', [FormationController::class, 'export'])
         ->middleware('permission:view_hr_dashboard|manage_hr_learning|manage_hr')
         ->name('formations.export');
+    Route::apiResource('formations', FormationController::class)
+        ->only(['index', 'show'])
+        ->middleware('permission:view_hr_dashboard|manage_hr_learning|manage_hr');
+    Route::apiResource('formations', FormationController::class)
+        ->except(['index', 'show'])
+        ->middleware('permission:manage_hr_learning|manage_hr');
     Route::post('formations/import', [FormationController::class, 'import'])
         ->middleware('permission:manage_hr_learning|manage_hr')
         ->name('formations.import');
